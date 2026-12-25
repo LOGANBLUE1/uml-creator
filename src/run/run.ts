@@ -26,6 +26,14 @@ export const useRun = create<RunState>()(() => ({
 }))
 const set = useRun.setState
 
+// What ran belongs to the project it came from.
+useStore.subscribe((state, before) => {
+  if (state.projectId === before.projectId) return
+  stop()
+  turn++
+  set(useRun.getInitialState(), true)
+})
+
 let program: Worker | null = null
 /** Goes up with every run and stop, so an answer that comes too late is dropped. */
 let turn = 0

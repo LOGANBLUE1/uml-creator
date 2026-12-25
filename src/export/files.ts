@@ -1,16 +1,11 @@
 import JSZip from 'jszip'
-import { javaFiles } from '../java/folders'
 import type { Project } from '../model/types'
+import { exportFiles } from './folder'
 
 /** Java files in folders that match their packages. */
 export async function javaZip(project: Project): Promise<Blob> {
   const zip = new JSZip()
-  for (const { name, text } of javaFiles(project.files)) {
-    // Typing a package line can put two files with one name in the same folder. Neither may get lost.
-    let free = name
-    for (let i = 2; zip.file(free); i++) free = name.replace(/(\.java)?$/, `${i}$1`)
-    zip.file(free, text)
-  }
+  for (const { name, text } of exportFiles(project)) zip.file(name, text)
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' })
 }
 

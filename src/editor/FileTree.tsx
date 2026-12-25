@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { isInside, joinFolder, lastPart, parentOf } from '../java/folders'
 import { EditError } from '../model/uml'
 import {
@@ -61,6 +61,9 @@ export function FileTree() {
   const [drop, setDrop] = useState<string | null>(null)
   const dragged = useRef<Row | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  /** The row that gets the focus with the next drawing. */
+  const goal = useRef<string | null>(null)
+  const [, redraw] = useState({})
 
   const current = rows.find((r) => r.key === focused) ?? rows.find((r) => r.fileId !== null && r.fileId === active) ?? rows[0]
   const isSelected = (r: Row) => (r.kind === 'file' ? picked.includes(r.key) : !picked.length && r.folder === selectedFolder)
@@ -68,8 +71,17 @@ export function FileTree() {
   /** Move the keyboard to a row, once it is there. */
   const focusRow = (key: string) => {
     setFocused(key)
-    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus())
+    goal.current = key
+    redraw({})
   }
+  // Not a frame later: by then the next key press may have opened a menu, which would lose the focus again.
+  useLayoutEffect(() => {
+    if (goal.current === null) return
+    const row = list.current!.querySelector<HTMLElement>(`[data-key="${CSS.escape(goal.current)}"]`)
+    if (!row) return
+    goal.current = null
+    row.focus()
+  })
   const setOpen = (folder: string, open: boolean) =>
     updateSettings({ closed: open ? closed.filter((f) => f !== folder) : [...closed, folder] })
 
@@ -188,6 +200,7 @@ export function FileTree() {
 
   const rename = (row: Row) => setNaming({ kind: row.kind, parent: row.kind === 'folder' ? parentOf(row.folder) : row.folder, key: row.key })
   const openMenu = (row: Row, point?: { x: number; y: number }) => {
+    goal.current = null
     if (!picked.includes(row.key)) select(row)
     setFocused(row.key)
     const box = list.current!.querySelector(`[data-key="${CSS.escape(row.key)}"]`)!.getBoundingClientRect()
@@ -205,15 +218,15 @@ export function FileTree() {
     />
   )
   const inputBelow = (row: Row) => naming?.key === null && row.kind === 'folder' && row.folder === naming.parent
-  const goal = newItemFolder()
-  const place = goal ? `in ${goal}` : 'at the top'
+  const target = newItemFolder()
+  const place = (folder: string) => (folder ? `in ${folder}` : 'at the top')
 
   return (
     <div className="files">
       <div className="files-head">
         <span>Files</span>
-        <button className="icon-button" aria-label="New file" title={`New file ${place}`} onClick={() => create('file', goal)}><Icon name="filePlus" /></button>
-        <button className="icon-button" aria-label="New folder" title={`New folder ${place}`} onClick={() => create('folder', goal)}><Icon name="folderPlus" /></button>
+        <button className="icon-button" aria-label="New file" title={`New file ${place(target)}`} onClick={() => create('file', target)}><Icon name="filePlus" /></button>
+        <button className="icon-button" aria-label="New folder" title={`New folder ${place(selectedFolder ?? '')}`} onClick={() => create('folder', selectedFolder ?? '')}><Icon name="folderPlus" /></button>
       </div>
       <div
         className={`file-tree${drop === '' ? ' is-drop' : ''}`} ref={list} role="tree" aria-label="Java files by package" aria-multiselectable="true"
@@ -338,7 +351,10 @@ function NameInput({ naming, level, start, onDone, onCancel }: {
         onFocus={(e) => e.target.setSelectionRange(0, start.replace(/\.java$/, '').length)}
         onKeyDown={(e) => {
           e.stopPropagation()
-          if (e.key === 'Enter') onDone(e.currentTarget.value)
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            onDone(e.currentTarget.value)
+          }
           if (e.key === 'Escape') onCancel(true)
         }}
         onBlur={() => onCancel(false)}
@@ -353,7 +369,8 @@ function RowMenu({ row, x, y, count, folders, onClose, onNew, onRename, onDelete
 }) {
   const panel = useRef<HTMLDivElement>(null)
   const [moving, setMoving] = useState(false)
-  useEffect(() => {
+  // Before the next key press, which would otherwise go to a button that is gone.
+  useLayoutEffect(() => {
     const el = panel.current!
     if (!el.matches(':popover-open')) el.showPopover()
     el.style.left = `${Math.max(8, Math.min(x, innerWidth - el.offsetWidth - 8))}px`

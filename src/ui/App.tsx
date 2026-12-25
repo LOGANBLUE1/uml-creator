@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Canvas } from '../canvas/Canvas'
 import { CodePane } from '../editor/CodePane'
-import { dismissToast, updateSettings, useStore } from '../store'
+import { dismissToast, projectName, updateSettings, useStore } from '../store'
 import { Output } from './Output'
 import { useShortcuts } from './shortcuts'
 import { Toolbar } from './Toolbar'
@@ -13,6 +13,11 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
+
+  const name = useStore(projectName)
+  useEffect(() => {
+    document.title = `${name} - UML Creator`
+  }, [name])
 
   const resize = (clientX: number) => {
     const box = main.current!.getBoundingClientRect()
@@ -64,6 +69,7 @@ function ConfirmDialog() {
   const dialog = useStore((s) => s.dialog)
   const ref = useRef<HTMLDialogElement>(null)
   const action = useRef<HTMLButtonElement>(null)
+  const field = useRef<HTMLInputElement>(null)
   const from = useRef<Element>(null)
   useEffect(() => {
     if (dialog && !ref.current!.open) {
@@ -71,6 +77,7 @@ function ConfirmDialog() {
       ref.current!.showModal()
       // The dialog focuses its first button, Cancel. That is right before deleting something, but not for a warning.
       if (dialog.cancel) action.current!.focus()
+      field.current?.select()
     } else if (!dialog && from.current?.isConnected) {
       // Someone typing in a block should be able to go on.
       (from.current as HTMLElement).focus()
@@ -83,11 +90,33 @@ function ConfirmDialog() {
     close()
     dialog.onCancel?.()
   }
-  const { problems = [] } = dialog
+  const { problems = [], items = [], input } = dialog
+  const confirm = () => {
+    if (input && !input.accept(field.current!.value)) return
+    close()
+    dialog.onConfirm()
+  }
   return (
     <dialog ref={ref} onCancel={(e) => { e.preventDefault(); cancel() }} onKeyDown={(e) => e.stopPropagation()}>
       <h2>{dialog.title}</h2>
       {dialog.detail && <p>{dialog.detail}</p>}
+      {items.length > 0 && (
+        <ul className="items">
+          {items.slice(0, 12).map((name) => <li key={name}>{name}</li>)}
+          {items.length > 12 && <li>and {items.length - 12} more</li>}
+        </ul>
+      )}
+      {input && (
+        <input
+          ref={field} className="dialog-input" aria-label={input.label} defaultValue={input.value}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return
+            // Closing gives the focus back to a button, and the same key press would click it.
+            e.preventDefault()
+            confirm()
+          }}
+        />
+      )}
       {problems.length > 0 && (
         <>
           {dialog.detail && <p>It also leaves code that doesn't compile:</p>}
@@ -100,11 +129,7 @@ function ConfirmDialog() {
       <div className="dialog-actions">
         <button onClick={cancel}>{dialog.cancel ?? 'Cancel'}</button>
         <button
-          className={dialog.cancel ? 'primary' : 'danger'} ref={action}
-          onClick={() => {
-            close()
-            dialog.onConfirm()
-          }}
+          className={dialog.cancel || input ? 'primary' : 'danger'} ref={action} onClick={confirm}
         >
           {dialog.action}
         </button>

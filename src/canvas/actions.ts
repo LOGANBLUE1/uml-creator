@@ -1,7 +1,7 @@
 import { deleteBlocks, addBlock, freeClassName } from '../java/members'
 import { deleteLink } from '../java/links'
 import type { ClassKind, Position } from '../model/types'
-import { edit, flushTyping, newItemFolder, setEditing, updateSettings, useStore } from '../store'
+import { edit, flushTyping, newItemFolder, openFolder, setEditing, updateSettings, useStore } from '../store'
 
 /** Filled in by the canvas, which is the only part that knows the viewport. */
 export const viewport: { center: () => Position; fit: () => void } = { center: () => ({ x: 0, y: 0 }), fit: () => {} }
@@ -18,6 +18,7 @@ export function createBlock(kind: ClassKind) {
   if (!edit((ws) => { addBlock(ws, kind, name, !settings.drawOnly, newItemFolder()) }, { near: viewport.center() })) return
   const added = useStore.getState().project.classes.find((c) => c.name === name && !c.parentId)
   if (!added) return
+  if (!settings.drawOnly) openFolder(newItemFolder())
   useStore.setState({ selected: [added.id], ...(settings.drawOnly ? {} : { activeFileId: added.fileId }) })
   setEditing({ classId: added.id, part: 'name', index: 0 })
 }

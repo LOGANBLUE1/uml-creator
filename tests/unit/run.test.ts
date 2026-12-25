@@ -59,6 +59,13 @@ describe('errors after an edit', () => {
     expect(newProblems(before, after).map(text)).toEqual(['Dog.java:2: method does not override or implement a method from a supertype'])
   })
 
+  it('is not confused by a wildcard import in a file without a package', async () => {
+    const car = { 'Car.java': 'package shop; public class Car {}' }
+    const after = await check({ ...car, 'Main.java': 'import shop.*; class Main { Car c; }' })
+    expect(after.length).toBeGreaterThan(0)
+    expect(newProblems([], after)).toEqual([])
+  })
+
   it('ignores errors that only moved, and shortens a missing symbol', async () => {
     const before = await check({ 'A.java': 'class A { B b; }' })
     const after = await check({ 'A.java': 'class A {\n C c;\n B b; }' })

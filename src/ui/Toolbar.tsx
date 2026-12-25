@@ -1,12 +1,14 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { createBlock, viewport } from '../canvas/actions'
 import { download, javaZip, svgToPng } from '../export/files'
+import { safeName, type FolderHandle } from '../export/folder'
 import { projectToJson } from '../export/json'
 import { diagramSvg } from '../export/svg'
 import { run, stop, useRun } from '../run/run'
 import type { ClassKind } from '../model/types'
 import {
-  flushTyping, generateJava, importFiles, layoutAll, newProject, openSample, redo, toast, undo, updateSettings, useStore, type View,
+  deleteProject, exportToFolder, flushTyping, generateJava, importFiles, layoutAll, newProject, openFolderFiles, openSample, projectName, redo,
+  renameProject, switchProject, toast, undo, updateSettings, useStore, type View,
 } from '../store'
 import { Icon } from './Icon'
 import { RUN_KEYS, SHORTCUTS } from './shortcuts'
@@ -54,11 +56,38 @@ const Item = ({ onClick, children }: { onClick: () => void; children: ReactNode 
   <button role="menuitem" onClick={onClick}>{children}</button>
 )
 
+type FolderPicker = (options: { mode: 'readwrite'; id: string }) => Promise<FolderHandle>
+
+async function exportFolder() {
+  flushTyping()
+  if (!useStore.getState().project.files.some((f) => f.attached)) {
+    toast('There are no Java files to export yet.', 'error')
+    return
+  }
+  const pick = (window as unknown as { showDirectoryPicker?: FolderPicker }).showDirectoryPicker
+  if (!pick) {
+    await exportAs('zip')
+    toast("This browser can't write to folders, so I made a ZIP with the same folders in it.")
+    return
+  }
+  let root: FolderHandle
+  try {
+    root = await pick.call(window, { mode: 'readwrite', id: 'java-export' })
+  } catch (error) {
+    // Closing the picker is not a mistake.
+    if (error instanceof Error && error.name === 'AbortError') return
+    toast(`Nothing was written, because the browser didn't give access to a folder. ${error instanceof Error ? error.message : ''}`, 'error')
+    return
+  }
+  await exportToFolder(root)
+}
+
 async function exportAs(kind: 'json' | 'zip' | 'png' | 'svg') {
   flushTyping()
   const { project, relations, settings } = useStore.getState()
+  const name = projectName(useStore.getState())
   try {
-    if (kind === 'json') return download(projectToJson(project), 'uml-project.json', 'application/json')
+    if (kind === 'json') return download(projectToJson(project, name), `${safeName(name)}.json`, 'application/json')
     if (kind === 'zip') {
       if (!project.files.some((f) => f.attached)) throw new Error('There are no Java files to export yet.')
       return download(await javaZip(project), 'java-source.zip')
@@ -80,16 +109,35 @@ export function Toolbar() {
   const saved = useStore((s) => s.saved)
   const running = useRun((s) => s.phase === 'compiling' || s.phase === 'running')
   const picker = useRef<HTMLInputElement>(null)
+  const folderPicker = useRef<HTMLInputElement>(null)
+  const projects = useStore((s) => s.projects)
+  const projectId = useStore((s) => s.projectId)
+  const name = useStore(projectName)
 
   return (
     <header className="toolbar">
       <Menu id="menu-file" label="File">
+        <p className="menu-heading">{name}</p>
+        <Item onClick={renameProject}>Rename project…</Item>
+        <hr />
+        <div className="project-list" role="group" aria-label="Projects in this browser">
+          {projects.map((p) => (
+            <div key={p.id}>
+              <button role="menuitemradio" aria-checked={p.id === projectId} title={p.name} onClick={() => void switchProject(p.id)}><span>{p.name}</span></button>
+              <button className="icon-button" role="menuitem" aria-label={`Delete project ${p.name}`} title="Delete project" onClick={() => deleteProject(p)}><Icon name="trash" /></button>
+            </div>
+          ))}
+        </div>
+        <hr />
         <Item onClick={() => void newProject()}>New project</Item>
         <Item onClick={() => void openSample()}>Open sample</Item>
         <Item onClick={() => picker.current!.click()}>Import project or .java files…</Item>
+        <Item onClick={() => folderPicker.current!.click()}>Import folder…</Item>
         <hr />
         <Item onClick={() => void exportAs('json')}>Export project (JSON)</Item>
+        <Item onClick={() => void exportFolder()}>Export Java (folder)…</Item>
         <Item onClick={() => void exportAs('zip')}>Export Java (ZIP)</Item>
+        <p className="hint">Java files don't contain the diagram. Use JSON to keep it.</p>
         <Item onClick={() => void exportAs('png')}>Export diagram (PNG)</Item>
         <Item onClick={() => void exportAs('svg')}>Export diagram (SVG)</Item>
       </Menu>
@@ -99,6 +147,14 @@ export function Toolbar() {
           const files = [...(e.target.files ?? [])]
           e.target.value = ''
           if (files.length) void importFiles(files)
+        }}
+      />
+      <input
+        ref={folderPicker} type="file" hidden multiple aria-label="Import folder" {...{ webkitdirectory: '' }}
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])].map((f) => ({ path: f.webkitRelativePath, text: () => f.text() }))
+          e.target.value = ''
+          void openFolderFiles(files)
         }}
       />
       <Menu id="menu-add" label="Add block">

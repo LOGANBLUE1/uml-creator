@@ -1,7 +1,13 @@
 import { isFolderName } from '../java/folders'
 import { emptyProject, type Project, type RelationOverride, type SourceFile, type UmlClass } from '../model/types'
 
-export const projectToJson = (project: Project) => JSON.stringify({ app: 'uml-creator', ...project }, null, 2)
+export const projectToJson = (project: Project, name?: string) => JSON.stringify({ app: 'uml-creator', name, ...project }, null, 2)
+
+/** The name in an exported project, if it has one. */
+export function nameFromJson(json: string): string {
+  const data: unknown = JSON.parse(json)
+  return isObject(data) ? text(data.name).trim() : ''
+}
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const text = (v: unknown) => (typeof v === 'string' ? v : '')

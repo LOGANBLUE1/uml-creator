@@ -211,6 +211,10 @@ export function visitReferences(
     if (n) visit(n, cls, scope)
   }
 
+  /** Annotations on a declaration whose parts are visited one by one. */
+  const annotations = (node: Node, cls: UmlClass, scope: Scope) =>
+    visitAll(node.namedChildren.filter((c) => c.type === 'modifiers'), cls, scope)
+
   const visit = (node: Node, cls: UmlClass, scope: Scope): void => {
     switch (node.type) {
       case 'class_declaration':
@@ -226,6 +230,7 @@ export function visitReferences(
         typeVariables.push(...own)
         for (const p of readParams(node.childForFieldName('parameters'))) {
           inner.declare(p.nameNode, typeFromText(p.type, cls))
+          annotations(p.node, cls, inner)
           visit(p.typeNode, cls, inner)
         }
         const skipped = new Set([node.childForFieldName('name')?.id, node.childForFieldName('parameters')?.id])
@@ -238,10 +243,12 @@ export function visitReferences(
         return
       case 'field_declaration':
       case 'constant_declaration':
+        annotations(node, cls, scope)
         child(node, 'type', cls, scope)
         for (const d of declaratorsOf(node)) child(d, 'value', cls, scope)
         return
       case 'local_variable_declaration': {
+        annotations(node, cls, scope)
         const type = node.childForFieldName('type')
         if (type) visit(type, cls, scope)
         for (const d of declaratorsOf(node)) {
@@ -405,6 +412,7 @@ export function visitReferences(
         return
       }
       case 'enum_constant':
+        annotations(node, cls, scope)
         child(node, 'arguments', cls, scope)
         child(node, 'body', cls, scope)
         return
@@ -445,7 +453,10 @@ export function visitReferences(
     const parameters = node.childForFieldName('parameters')
     const body = node.childForFieldName('body')
     const inner = own ? new Scope() : new Scope(scope)
-    for (const p of readParams(parameters)) visit(p.typeNode, cls, inner)
+    for (const p of readParams(parameters)) {
+      annotations(p.node, cls, inner)
+      visit(p.typeNode, cls, inner)
+    }
     visitAll(node.namedChildren.filter((c) => c.id !== name?.id && c.id !== parameters?.id && c.id !== body?.id), cls, inner)
     if (body?.type === 'enum_body') visitAll(body.namedChildren.filter((c) => c.type === 'enum_constant'), cls, inner)
     visitAll(bodyMembers(node), cls, inner)

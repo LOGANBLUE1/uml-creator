@@ -1,6 +1,6 @@
 /** Speed checks. They run after the other tests, one at a time, so nothing else competes for the processor. */
 import { expect, test, type Page } from '@playwright/test'
-import { block, open, openTab, saved } from './helpers'
+import { block, goToStart, open, openTab, saved } from './helpers'
 
 function fiftyClasses(): Record<string, string> {
   const files: Record<string, string> = {}
@@ -34,7 +34,7 @@ test('50 classes stay smooth while typing', async ({ page }) => {
   await open(page, fiftyClasses())
   await expect(page.locator('.block')).toHaveCount(50)
   await openTab(page, 'C1.java')
-  await page.keyboard.press('ControlOrMeta+Home')
+  await goToStart(page)
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown')
   await page.keyboard.press('End')
   await watchFrames(page)

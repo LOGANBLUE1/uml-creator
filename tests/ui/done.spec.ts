@@ -1,6 +1,6 @@
 /** The acceptance list from the specification, driven through the real interface. */
 import { expect, test } from '@playwright/test'
-import { block, code, connect, line, lines, open, openTab, pick, positions, retypeFile } from './helpers'
+import { block, code, connect, goToStart, line, lines, open, openTab, pick, positions, retypeFile } from './helpers'
 
 test('typing a composition draws a filled diamond at the owner', async ({ page }) => {
   await open(page, { 'Engine.java': 'class Engine { }', 'Car.java': '' })
@@ -44,7 +44,7 @@ test('half-typed code never clears the diagram', async ({ page }) => {
   })
   const before = await positions(page)
   await openTab(page, 'Car.java')
-  await page.keyboard.press('ControlOrMeta+Home')
+  await goToStart(page)
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('End')
   // Slow enough for every state in between to be parsed and drawn.

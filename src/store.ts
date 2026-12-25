@@ -1,7 +1,10 @@
 import { create } from 'zustand'
 import { autoLayout } from './canvas/layout'
 import { placeNewBlocks } from './canvas/place'
-import { projectFromJson, projectToJson } from './export/json'
+import {
+  exportFiles, importFolder, planExport, safeName, writeFiles, type FolderFile, type FolderHandle, type FolderPlan,
+} from './export/folder'
+import { nameFromJson, projectFromJson, projectToJson } from './export/json'
 import { inferRelations } from './java/infer'
 import {
   allFolders, checkFolder, isInside, javaFiles, joinFolder, lastPart, packageOf, parentOf, pathOf, renamed,
@@ -9,9 +12,12 @@ import {
 import { addBlock, freeClassName, freeFileName, sharedPackage } from './java/members'
 import { moveFiles, renameFolder } from './java/move'
 import { forgetFile, parseFile } from './java/parser'
-import { ConfirmNeeded, type Workspace } from './java/workspace'
+import { ConfirmNeeded, plural, type Workspace } from './java/workspace'
 import { emptyProject, newId, type Position, type Project, type Relation, type SourceFile } from './model/types'
 import { checkIdentifier, EditError } from './model/uml'
+import {
+  freeName, listProjects, migrate, nameProject, readProject, removeProject, writeProject, type SavedProject,
+} from './projects'
 import { check, startCompiler } from './run/compiler'
 import { describe, newProblems } from './run/errors'
 import { editProject } from './sync/edit'
@@ -52,6 +58,10 @@ export interface Dialog {
   detail: string
   action: string
   onConfirm: () => void
+  /** Asks for a text. Return false to keep the dialog open. */
+  input?: { label: string; value: string; accept: (value: string) => boolean }
+  /** What the question is about, such as files. */
+  items?: string[]
   /** Compile errors that the change brings. */
   problems?: string[]
   /** What the other button says and does. It closes the dialog by default. */
@@ -72,6 +82,9 @@ export interface Editing {
 
 interface State {
   ready: boolean
+  /** The open project, and all projects in this browser. */
+  projectId: string
+  projects: SavedProject[]
   project: Project
   relations: Relation[]
   /** Files with their folders. Changes only when the tree does, not with every key. */
@@ -103,13 +116,16 @@ const PARSE_DELAY = 150
 /** Shorter than TYPING_PAUSE, so that a file rename belongs to the typing that caused it. */
 const RENAME_DELAY = 700
 const TYPING_PAUSE = 1000
-const PROJECT_KEY = 'uml-creator.project'
+/** The project to open next time. Each tab also remembers its own, so a reload never swaps them. */
+const OPEN_KEY = 'uml-creator.open'
 const SETTINGS_KEY = 'uml-creator.settings'
 
 const DEFAULT_SETTINGS: Settings = { theme: 'light', view: 'split', split: 0.42, snap: true, drawOnly: false, output: 240, files: true, closed: [] }
 
 export const useStore = create<State>()(() => ({
   ready: false,
+  projectId: '',
+  projects: [],
   project: emptyProject(),
   relations: [],
   tree: [],
@@ -153,7 +169,7 @@ function readTree(files: SourceFile[], old: TreeFile[], typed: boolean): TreeFil
 
 export const foldersOf = (tree: TreeFile[], folders: string[]) => allFolders([...tree.map((t) => t.folder), ...folders])
 
-function show(project: Project, origin: Origin) {
+function show(project: Project, origin: Origin, more: Partial<State> = {}) {
   const { project: before, activeFileId, relations, selected, editing, folder } = get()
   const tree = readTree(project.files, get().tree, origin === 'code')
   const modelChanged = project.classes !== before.classes || project.links !== before.links || project.overrides !== before.overrides
@@ -171,6 +187,7 @@ function show(project: Project, origin: Origin) {
     activeFileId: isOpen(activeFileId) ? activeFileId : (project.files.find((f) => f.attached)?.id ?? null),
     ...(modelChanged && !selected.every(alive) ? { selected: selected.filter(alive) } : {}),
     ...(editing && !alive(editing.classId) ? { editing: null } : {}),
+    ...more,
   })
 }
 
@@ -318,10 +335,11 @@ export function moveBlocks(positions: Record<string, Position>) {
 
 export async function layoutAll(undoable = true) {
   flushTyping()
-  const { project, relations } = get()
+  const { project, relations, projectId } = get()
   if (!project.classes.length) return
   const layout = await autoLayout(project.classes, relations)
-  // The user may have kept working while the worker was busy.
+  // The user may have kept working while the worker was busy, or opened another project.
+  if (get().projectId !== projectId) return
   const now = get().project
   const next = { ...now, layout: { ...now.layout, ...layout } }
   if (undoable) commit(next, 'diagram')
@@ -382,7 +400,7 @@ function attempt(work: () => void): boolean {
 export const newItemFolder = () => get().folder ?? sharedPackage(get().project)
 
 /** Open folders in the tree, so that what is inside can be seen. */
-function openFolder(folder: string) {
+export function openFolder(folder: string) {
   const { closed } = get().settings
   if (closed.some((f) => isInside(folder, f))) updateSettings({ closed: closed.filter((f) => !isInside(folder, f)) })
 }
@@ -413,6 +431,7 @@ export function addFile(folder = newItemFolder(), wanted?: string): string {
 export function addMainClass() {
   flushTyping()
   let id = ''
+  openFolder(newItemFolder())
   const { project } = editProject(get().project, (ws) => { id = addBlock(ws, 'class', freeClassName(get().project, 'Main'), true, newItemFolder()).id })
   const main = '    public static void main(String[] args) {\n        System.out.println("Hello");\n    }\n'
   const files = project.files.map((f) => (f.id === id ? { ...f, text: `${f.text.slice(0, f.text.lastIndexOf('}'))}${main}}\n` } : f))
@@ -528,24 +547,117 @@ export function generateJava() {
 
 // ---------------------------------------------------------------- whole projects
 
-/** Replace the project. Lays it out when it has no positions yet. */
-async function open(project: Project, undoable: boolean) {
+const refreshProjects = () => set({ projects: listProjects(localStorage) })
+export const projectName = (s: Pick<State, 'projects' | 'projectId'>) => s.projects.find((p) => p.id === s.projectId)?.name ?? 'Untitled'
+
+/** Show a project that is saved already. Nothing of the one before it stays, least of all its history. */
+async function enter(id: string, project: Project) {
+  clearTimeout(parseTimer)
+  clearTimeout(renameTimer)
+  pending = new Set()
+  typing = null
+  told = new Set()
   const hadLayout = Object.keys(project.layout).length > 0
   const next = placeNewBlocks(settleNames(syncFromCode(project)))
-  if (undoable) commit(next, 'load')
-  else show(next, 'load')
-  set({ selected: [], editing: null, folder: null })
+  show(next, 'load', {
+    projectId: id, projects: listProjects(localStorage), past: [], future: [], activeFileId: next.files.find((f) => f.attached)?.id ?? null,
+    folder: null, selected: [], editing: null, dialog: null, cursorClassId: null, reveal: null, jump: null, saved: 'saved',
+  })
+  sessionStorage.setItem(OPEN_KEY, id)
+  try {
+    localStorage.setItem(OPEN_KEY, id)
+  } catch {
+    // The storage is full. This tab still knows which project it had.
+  }
   if (!hadLayout) await layoutAll(false)
   else set({ fitSeq: get().fitSeq + 1 })
 }
 
-export const newProject = () => {
+/** Save the open project before another takes its place. When that fails, stay, because leaving would lose it. */
+function canLeave(): boolean {
   flushTyping()
-  return open(emptyProject(), true)
+  if (save(true)) return true
+  toast(`"${projectName(get())}" couldn't be saved, so it stays open. The browser is out of storage. Export it as JSON or delete a project you don't need.`, 'error')
+  return false
 }
-export const openSample = () => {
-  flushTyping()
-  return open(sampleProject(), true)
+
+/** Add a project and open it. The open one is never replaced. */
+async function createProject(project: Project, wanted: string): Promise<boolean> {
+  const saved = { id: newId('p'), name: freeName(listProjects(localStorage), wanted) }
+  try {
+    writeProject(localStorage, saved, projectToJson(project))
+  } catch {
+    removeProject(localStorage, saved.id)
+    toast(`The browser is out of storage, so "${saved.name}" was not created. Delete a project you don't need and try again.`, 'error')
+    return false
+  }
+  await enter(saved.id, project)
+  return true
+}
+
+export const newProject = async () => canLeave() && createProject(emptyProject(), 'Untitled')
+export const openSample = async () => canLeave() && createProject(sampleProject(), 'Sample')
+
+/** Read a saved project. Says so when that isn't possible, and leaves its data alone. */
+function load({ id, name }: SavedProject): Project | null {
+  try {
+    return projectFromJson(readProject(localStorage, id) ?? '')
+  } catch {
+    toast(`"${name}" could not be read. Its data is still in this browser.`, 'error')
+    return null
+  }
+}
+
+export async function switchProject(id: string) {
+  const target = listProjects(localStorage).find((p) => p.id === id)
+  if (!target) {
+    refreshProjects()
+    toast('That project was deleted in another tab.', 'error')
+  } else if (id !== get().projectId && canLeave()) {
+    const project = load(target)
+    if (project) await enter(id, project)
+  }
+}
+
+export function renameProject() {
+  const { projectId: id } = get()
+  const accept = (value: string): boolean => attempt(() => {
+    const name = value.trim()
+    if (!name) throw new EditError('Enter a project name.')
+    if (listProjects(localStorage).some((p) => p.id !== id && p.name.toLowerCase() === name.toLowerCase())) {
+      throw new EditError(`There is already a project called ${name}.`)
+    }
+    try {
+      nameProject(localStorage, { id, name })
+    } catch {
+      throw new EditError('The browser is out of storage, so the name was not saved.')
+    }
+    refreshProjects()
+  })
+  set({ dialog: { title: 'Rename project', detail: '', action: 'Rename', onConfirm: () => {}, input: { label: 'Project name', value: projectName(get()), accept } } })
+}
+
+export function deleteProject({ id, name }: SavedProject) {
+  const confirmed = async () => {
+    removeProject(localStorage, id)
+    if (id !== get().projectId) {
+      refreshProjects()
+      // There may be room again for what couldn't be saved.
+      if (get().saved === 'failed') save()
+      return
+    }
+    for (const other of listProjects(localStorage)) {
+      const project = load(other)
+      if (project) return enter(other.id, project)
+    }
+    await createProject(emptyProject(), 'Untitled')
+  }
+  set({
+    dialog: {
+      title: `Delete the project "${name}"?`, action: 'Delete project', onConfirm: () => void confirmed(),
+      detail: "This deletes its code and its diagram from this browser. You can't undo it. Export it as JSON first if you may need it again.",
+    },
+  })
 }
 
 export async function importFiles(files: File[]) {
@@ -553,8 +665,9 @@ export async function importFiles(files: File[]) {
   try {
     const json = files.find((f) => /\.json$/i.test(f.name))
     if (json) {
-      await open(projectFromJson(await json.text()), true)
-      toast(`Opened ${json.name}.`)
+      const text = await json.text()
+      const project = projectFromJson(text)
+      if (canLeave() && await createProject(project, nameFromJson(text) || json.name.replace(/\.json$/i, ''))) toast(`Opened ${json.name} as a new project.`)
       return
     }
     const java = files.filter((f) => /\.java$/i.test(f.name))
@@ -566,10 +679,61 @@ export async function importFiles(files: File[]) {
       const file = { id: newId('f'), name: f.name, text: texts[i], attached: true }
       added.push({ ...file, name: freeFileName(added, f.name, packageOf(file)) })
     })
-    await open({ ...project, files: added }, true)
+    const hadLayout = Object.keys(project.layout).length > 0
+    commit(placeNewBlocks(syncFromCode({ ...project, files: added })), 'load')
+    if (!hadLayout) await layoutAll(false)
+    else set({ fitSeq: get().fitSeq + 1 })
     toast(`Added ${java.length} Java ${java.length === 1 ? 'file' : 'files'}.`)
   } catch (error) {
     toast(error instanceof Error ? error.message : 'That file could not be read.', 'error')
+  }
+}
+
+// ---------------------------------------------------------------- folders on disk
+
+const some = (names: string[], limit = 4) => names.slice(0, limit).join(', ') + (names.length > limit ? ` and ${names.length - limit} more` : '')
+
+export async function openFolderFiles(files: FolderFile[]) {
+  if (!files.length) return
+  try {
+    const found = await importFolder(files)
+    const others = found.skipped ? ` Skipped ${plural(found.skipped, 'other file')}.` : ''
+    if (!found.read) throw new Error(`There are no Java files in ${found.name}.${others}`)
+    if (!canLeave() || !(await createProject(found.project, found.name))) return
+    toast(`Read ${plural(found.read, 'Java file')} from ${found.name} into a new project.${others}`)
+    if (found.misplaced.length) toast(`The package line decides the folder here, and it differs from the folder on disk for ${some(found.misplaced)}.`)
+    if (found.renamed.length) toast(`Two files had the same name in one package, so I added ${some(found.renamed)}.`)
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'That folder could not be read.', 'error')
+  }
+}
+
+/** Write the Java files below `root`, in a folder with the project's name. Asks before it replaces anything. */
+export async function exportToFolder(root: FolderHandle) {
+  const { project } = get()
+  const folder = safeName(projectName(get()))
+  const finish = async (plan: FolderPlan) => {
+    const { written, failed } = await writeFiles(root, folder, [...plan.fresh, ...plan.changed])
+    const missing = [...plan.failed, ...failed]
+    const same = plan.same.length ? ` ${plural(plan.same.length, 'file')} already had the same text.` : ''
+    const extra = plan.extra.length ? ` Files that are not in the project stay there: ${some(plan.extra)}.` : ''
+    if (missing.length) {
+      const all = missing.map((f) => `${f.name} (${f.reason})`)
+      toast(`Not written to ${root.name}/${folder}: ${some(all, 10)}. ${written.length ? `Written: ${some(written, 10)}.` : 'No file was written.'}${same}`, 'error')
+    } else toast(`Wrote ${plural(written.length, 'Java file')} to ${root.name}/${folder}.${same}${extra} The diagram is only in the JSON export.`)
+  }
+  try {
+    const plan = await planExport(root, folder, exportFiles(project))
+    if (!plan.changed.length) return await finish(plan)
+    set({
+      dialog: {
+        title: `Replace ${plural(plan.changed.length, 'file')} in ${folder}?`, action: 'Replace', items: plan.changed.map((f) => f.name),
+        detail: `These files in ${root.name}/${folder} differ from the project. Cancel writes nothing.${plan.extra.length ? ` ${plural(plan.extra.length, 'Java file')} that ${plan.extra.length === 1 ? 'is' : 'are'} not in the project will stay there.` : ''}`,
+        onConfirm: () => void finish(plan),
+      },
+    })
+  } catch (error) {
+    toast(`The folder could not be used: ${error instanceof Error ? error.message : String(error)}`, 'error')
   }
 }
 
@@ -620,14 +784,19 @@ export function classAt(fileId: string, offset: number): string | null {
 
 // ---------------------------------------------------------------- saving
 
-function save() {
+/** Returns whether it worked. */
+function save(quiet = false): boolean {
   parseTyped()
+  const { project, projectId: id } = get()
+  const name = projectName(get())
   try {
-    localStorage.setItem(PROJECT_KEY, projectToJson(get().project))
+    writeProject(localStorage, { id, name }, projectToJson(project))
     set({ saved: 'saved' })
+    return true
   } catch {
-    if (get().saved !== 'failed') toast('The browser is out of storage, so autosave stopped. Export the project as JSON to keep it.', 'error')
+    if (get().saved !== 'failed' && !quiet) toast(`The browser is out of storage, so "${name}" is no longer saved. Export it as JSON, or delete a project you don't need.`, 'error')
     set({ saved: 'failed' })
+    return false
   }
 }
 
@@ -642,17 +811,25 @@ export async function start() {
   }
   set({ settings })
 
-  const saved = localStorage.getItem(PROJECT_KEY)
-  let project = sampleProject()
-  if (saved) {
-    try {
-      project = projectFromJson(saved)
-    } catch {
-      localStorage.setItem(`${PROJECT_KEY}.damaged`, saved)
+  try {
+    if (migrate(localStorage) === 'damaged') {
       toast('The saved project could not be read, so the sample was opened. A copy of the old data was kept in this browser.', 'error')
     }
+  } catch {
+    toast('A project from an older version could not be copied, because the browser is out of storage. It is still there.', 'error')
   }
-  await open(project, false)
+  const saved = listProjects(localStorage)
+  const wanted = [sessionStorage.getItem(OPEN_KEY), localStorage.getItem(OPEN_KEY)]
+  const rank = (p: SavedProject) => (wanted.includes(p.id) ? wanted.indexOf(p.id) : wanted.length)
+  let opened = false
+  for (const p of saved.sort((a, b) => rank(a) - rank(b))) {
+    const project = load(p)
+    if (!project) continue
+    await enter(p.id, project)
+    opened = true
+    break
+  }
+  if (!opened && !(await createProject(sampleProject(), 'Sample'))) await enter(newId('p'), sampleProject())
   set({ ready: true })
   // The compiler is 8 MB, so it loads after everything else.
   setTimeout(startCompiler, 1000)
@@ -660,10 +837,12 @@ export async function start() {
   let timer: ReturnType<typeof setTimeout> | undefined
   useStore.subscribe((state, before) => {
     if (state.settings !== before.settings) localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings))
-    if (state.project === before.project) return
+    if (state.project === before.project || state.projectId !== before.projectId) return
     if (state.saved === 'saved') set({ saved: 'saving' })
     clearTimeout(timer)
     timer = setTimeout(save, 500)
   })
-  window.addEventListener('pagehide', save)
+  window.addEventListener('pagehide', () => save())
+  // Another tab added, renamed or deleted a project.
+  window.addEventListener('storage', refreshProjects)
 }

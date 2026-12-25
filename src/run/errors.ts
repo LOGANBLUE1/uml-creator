@@ -12,6 +12,8 @@ export const isMissingLibrary = (p: Problem) =>
  * Fixing one error can bring up another that was there all along, so an edit that leaves no more errors than before is fine.
  */
 export function newProblems(before: Problem[], after: Problem[]): Problem[] {
+  // The compiler ignores folders, so a wildcard import in a file without a package can confuse it. The code is fine.
+  if (after.some((p) => p.message.includes('bad source file:'))) after = after.filter((p) => !/bad source file:|^duplicate class/.test(p.message))
   if (after.length <= before.length) return []
   const known = new Map<string, number>()
   const key = (p: Problem) => `${baseName(p.file)}\n${p.message}`

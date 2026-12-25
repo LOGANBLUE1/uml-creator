@@ -6,7 +6,8 @@ interface Saved {
   layout: Record<string, { x: number; y: number }>
 }
 
-const KEY = 'uml-creator.project'
+/** Where versions with only one project kept it. The app copies it, so every test starts with a migration. */
+export const KEY = 'uml-creator.project'
 
 /** Open the app with these Java files instead of the sample. Fails the test on any page error. */
 export async function open(page: Page, files: Record<string, string>, layout?: Record<string, { x: number; y: number }>) {
@@ -29,7 +30,7 @@ export async function open(page: Page, files: Record<string, string>, layout?: R
 export async function saved(page: Page): Promise<Saved> {
   await page.waitForTimeout(50)
   await expect(page.locator('.saved')).toHaveText('Saved in this browser')
-  return page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), KEY) as Promise<Saved>
+  return page.evaluate(() => JSON.parse(localStorage.getItem(`uml-creator.projects/${sessionStorage.getItem('uml-creator.open')}/data`)!)) as Promise<Saved>
 }
 
 export async function code(page: Page, name: string): Promise<string> {
@@ -90,3 +91,6 @@ export async function clickLine(page: Page, type: string) {
 
 export const toast = (page: Page) => page.locator('.toast')
 export const confirmDialog = (page: Page) => page.locator('dialog[open]')
+
+/** Put the cursor at the start of the open file. The Mac has its own key for that. */
+export const goToStart = (page: Page) => page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home')
