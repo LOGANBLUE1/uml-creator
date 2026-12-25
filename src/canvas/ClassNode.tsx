@@ -156,9 +156,12 @@ function Rows({ cls, rows, editing, parts, height }: {
 }
 
 export const ClassNode = memo(function ClassNode({ data: { cls }, selected }: NodeProps<ClassNodeType>) {
+  // Read here so that every block is drawn again when they change.
+  const shown = useStore((s) => `${s.settings.fields} ${s.settings.methods}`)
   const block = blockOf(cls)
   const editing = useStore((s) => (s.editing?.classId === cls.id ? s.editing : null))
   const isCurrent = useStore((s) => s.cursorClassId === cls.id)
+  const hidden = [!block.shows.fields && cls.fields.length + cls.constants.length > 0 && 'fields', !block.shows.methods && cls.methods.length > 0 && 'methods'].filter(Boolean)
   const isOnly = useStore((s) => s.selected.length === 1 && s.selected[0] === cls.id)
   const attached = useStore((s) => s.project.files.find((f) => f.id === cls.fileId)?.attached ?? true)
   const add = (part: Editing['part']) => setEditing({ classId: cls.id, part, index: -1 })
@@ -185,7 +188,8 @@ export const ClassNode = memo(function ClassNode({ data: { cls }, selected }: No
       </NodeToolbar>
       <div
         className={`block kind-${cls.kind}${isCurrent ? ' is-current' : ''}${cls.stale ? ' is-stale' : ''}`}
-        style={{ width: block.width, minHeight: block.height }} data-class={cls.path}
+        style={{ width: block.width, minHeight: block.height }} data-class={cls.path} data-shown={shown}
+        title={hidden.length ? `The ${hidden.join(' and ')} are hidden. Use View to show them.` : undefined}
       >
         {cls.stale && (
           <span className="stale-badge" title="The code has a syntax error. This is the last valid version.">
@@ -201,8 +205,8 @@ export const ClassNode = memo(function ClassNode({ data: { cls }, selected }: No
             <span className={`name${block.italicTitle ? ' is-abstract' : ''}`}>{block.title}</span>
           )}
         </header>
-        <Rows cls={cls} rows={block.fields} editing={editing} parts={['field', 'constant']} height={block.fieldsHeight} />
-        <Rows cls={cls} rows={block.methods} editing={editing} parts={['method']} height={block.methodsHeight} />
+        {block.shows.fields && <Rows cls={cls} rows={block.fields} editing={editing} parts={['field', 'constant']} height={block.fieldsHeight} />}
+        {block.shows.methods && <Rows cls={cls} rows={block.methods} editing={editing} parts={['method']} height={block.methodsHeight} />}
       </div>
       {SIDES.map(([id, side]) => (
         <Handle key={id} id={id} type="source" position={side} title="Drag to another block to connect" />

@@ -18,6 +18,7 @@ function fail(message: string) {
   worker = null
   for (const { reject } of waiting.values()) reject(new Error(message))
   waiting.clear()
+  startHeld()
 }
 
 /** Download and start the compiler, unless that has happened already. */
@@ -31,6 +32,7 @@ export function startCompiler(): Worker {
       broken = false
       answered = true
       entry?.resolve(data.result as never)
+      startHeld()
     } else {
       // A compiler that crashed may be in any state, so the next request starts a new one.
       entry?.reject(new Error(data.error))
@@ -67,6 +69,27 @@ export function check(files: JavaFile[]): Promise<Problem[]> {
     if (last === entry) last = null
   })
   return entry.problems
+}
+
+let held: { files: JavaFile[]; resolve: (problems: Promise<Problem[]> | null) => void } | null = null
+
+function startHeld() {
+  if (waiting.size || !held) return
+  const { files, resolve } = held
+  held = null
+  resolve(broken ? Promise.reject(new Error('The Java compiler does not work here.')) : check(files))
+}
+
+/**
+ * A check that lets everything else go first. Only the newest one is kept, and the others give null,
+ * so a program that has to run waits for one check at most.
+ */
+export function checkWhenIdle(files: JavaFile[]): Promise<Problem[] | null> {
+  held?.resolve(null)
+  return new Promise((resolve) => {
+    held = { files, resolve }
+    startHeld()
+  })
 }
 
 export const build = (files: JavaFile[], main: string | null) => ask<Build>({ type: 'build', files: plain(files), main })

@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Canvas } from '../canvas/Canvas'
 import { CodePane } from '../editor/CodePane'
-import { dismissToast, projectName, updateSettings, useStore } from '../store'
+import { dismissToast, projectName, updateSettings, useStore, type Toast } from '../store'
+import { takeUpdate } from '../offline'
+import { Icon } from './Icon'
 import { Output } from './Output'
 import { useShortcuts } from './shortcuts'
+import { Panels } from './Panels'
 import { Toolbar } from './Toolbar'
 
 export function App() {
@@ -48,7 +51,10 @@ export function App() {
         <Canvas />
       </main>
       <Output />
+      <Busy />
+      <Update />
       <Toasts />
+      <Panels />
       <ConfirmDialog />
     </div>
   )
@@ -57,10 +63,46 @@ export function App() {
 function Toasts() {
   const toasts = useStore((s) => s.toasts)
   return (
-    <div className="toasts" role="status">
-      {toasts.map((t) => (
-        <button key={t.id} className={`toast is-${t.tone}`} title="Dismiss" onClick={() => dismissToast(t.id)}>{t.text}</button>
-      ))}
+    <div className="toasts">
+      <div role="status">{toasts.filter((t) => t.tone === 'info').map((t) => <Message key={t.id} toast={t} />)}</div>
+      <div role="alert">{toasts.filter((t) => t.tone === 'error').map((t) => <Message key={t.id} toast={t} />)}</div>
+    </div>
+  )
+}
+
+/** Goes away by itself, but not while someone points at it to read it. Errors stay twice as long. */
+function Message({ toast: { id, text, tone } }: { toast: Toast }) {
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    if (held) return
+    const timer = setTimeout(() => dismissToast(id), (5000 + text.length * 40) * (tone === 'error' ? 2 : 1))
+    return () => clearTimeout(timer)
+  }, [held, id, text, tone])
+  return (
+    <button
+      className={`toast is-${tone}`} title="Dismiss" onClick={() => dismissToast(id)}
+      onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}
+    >
+      {tone === 'error' && <Icon name="warning" />}
+      <span>{text}</span>
+      <Icon name="close" />
+    </button>
+  )
+}
+
+function Busy() {
+  const busy = useStore((s) => s.busy)
+  return <div className="busy" role="status">{busy && <span><i className="spinner" />{busy}</span>}</div>
+}
+
+function Update() {
+  const ready = useStore((s) => s.update)
+  if (!ready) return null
+  return (
+    <div className="update" role="status">
+      <span>A new version of the app is ready.</span>
+      <button className="primary" onClick={takeUpdate}>Reload and update</button>
+      <button onClick={() => useStore.setState({ update: false })}>Later</button>
     </div>
   )
 }
@@ -97,8 +139,8 @@ function ConfirmDialog() {
     dialog.onConfirm()
   }
   return (
-    <dialog ref={ref} onCancel={(e) => { e.preventDefault(); cancel() }} onKeyDown={(e) => e.stopPropagation()}>
-      <h2>{dialog.title}</h2>
+    <dialog ref={ref} aria-labelledby="dialog-title" onCancel={(e) => { e.preventDefault(); cancel() }} onKeyDown={(e) => e.stopPropagation()}>
+      <h2 id="dialog-title">{dialog.title}</h2>
       {dialog.detail && <p>{dialog.detail}</p>}
       {items.length > 0 && (
         <ul className="items">

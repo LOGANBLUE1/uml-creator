@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { parseFile, syntaxErrors } from '../java/parser'
 import type { Problem } from '../run/javac'
-import { findFile } from '../run/errors'
+import { findFile, isMissingLibrary } from '../run/errors'
+import { startLiveCheck, useLive } from '../run/live'
 import { run, useRun } from '../run/run'
 import {
   addFile, classAt, deleteFile, flushTyping, redo, renameFile, typeText, undo, updateSettings, useStore,
 } from '../store'
 import { Icon } from '../ui/Icon'
 import { FileTree } from './FileTree'
+import { Problems } from './Problems'
 import { minimalChange, monaco, type Monaco } from './monaco'
 
 const models = new Map<string, Monaco.editor.ITextModel>()
@@ -28,8 +30,8 @@ function syncModels() {
       const { id } = file
       const created = model
       created.onDidChangeContent(() => {
-        // Compile errors belong to the text that was compiled.
-        monaco.editor.setModelMarkers(created, 'javac', [])
+        // Compile errors belong to the text that was compiled. While typing they stay until the next check, so they don't blink.
+        if (!useStore.getState().settings.live) monaco.editor.setModelMarkers(created, 'javac', [])
         if (!writing) typeText(id, created.getValue())
       })
     }
@@ -72,11 +74,15 @@ function markProblems(problems: Problem[]) {
   const { files } = useStore.getState().project
   const byFile = Map.groupBy(problems, (p) => findFile(files, p)?.id)
   for (const [id, model] of models) {
-    monaco.editor.setModelMarkers(model, 'javac', (byFile.get(id) ?? []).map((p) => {
+    const own = byFile.get(id)
+    if (!own && !monaco.editor.getModelMarkers({ owner: 'javac', resource: model.uri }).length) continue
+    monaco.editor.setModelMarkers(model, 'javac', (own ?? []).map((p) => {
+      const missing = isMissingLibrary(p)
       const [a, b] = [model.getPositionAt(p.start), model.getPositionAt(p.end)]
       return {
         startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column,
-        message: p.message, severity: monaco.MarkerSeverity.Error,
+        message: missing ? `${p.message}\nThis browser's Java library is only part of the JDK, so this may be fine with a real one.` : p.message,
+        severity: missing ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Error,
       }
     }))
   }
@@ -137,10 +143,16 @@ export function CodePane() {
     const unsubscribeRun = useRun.subscribe((state, before) => {
       if (state.problems !== before.problems) markProblems(state.problems)
     })
+    const unsubscribeLive = useLive.subscribe((state, before) => {
+      // Marks can also come from a run, so every finished check draws them again.
+      if (state.problems !== before.problems || (state.phase === 'done' && before.phase !== 'done')) markProblems(state.problems)
+    })
+    startLiveCheck()
     return () => {
       clearTimeout(timer)
       unsubscribe()
       unsubscribeRun()
+      unsubscribeLive()
       moved.dispose()
       instance.dispose()
       editor.current = null
@@ -208,6 +220,7 @@ export function CodePane() {
           </div>
         )}
       </div>
+      <Problems />
     </section>
   )
 }
@@ -249,7 +262,10 @@ function Tabs() {
                 key={f.id} className="tab-rename" defaultValue={f.name} aria-label="File name" autoFocus
                 onFocus={(e) => e.target.setSelectionRange(0, f.name.replace(/\.java$/, '').length)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && renameFile(f.id, e.currentTarget.value)) setRenaming(null)
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    if (renameFile(f.id, e.currentTarget.value)) setRenaming(null)
+                  }
                   if (e.key === 'Escape') setRenaming(null)
                 }}
                 onBlur={() => setRenaming(null)}
@@ -266,11 +282,11 @@ function Tabs() {
                 }}
               >
                 {broken && <span className="tab-broken" title="Syntax error" />}
-                {f.name}
+                <span className="tab-name">{f.name}</span>
                 {folder && <span className="tab-folder">{folder}</span>}
               </button>
               <button className="tab-close" aria-label={`Delete ${f.name}`} title="Delete file" onClick={() => deleteFile(f.id)}>
-                <Icon name="close" />
+                <Icon name="trash" />
               </button>
             </div>
           )

@@ -1,6 +1,9 @@
 import { create } from 'zustand'
+import { setBlockView } from './canvas/block'
+import { showsFrames } from './canvas/frames'
 import { autoLayout } from './canvas/layout'
 import { placeNewBlocks } from './canvas/place'
+import type { ImageBackground } from './export/svg'
 import {
   exportFiles, importFolder, planExport, safeName, writeFiles, type FolderFile, type FolderHandle, type FolderPlan,
 } from './export/folder'
@@ -44,7 +47,36 @@ export interface Settings {
   files: boolean
   /** Folders that are closed in the tree. */
   closed: string[]
+  /** Width of the file tree in pixels. 0 lets it follow the window. */
+  treeWidth: number
+  /** Which parts of a block are drawn. Hiding them never changes the code. */
+  fields: boolean
+  methods: boolean
+  /** Fade everything that has nothing to do with the selected blocks. */
+  spotlight: boolean
+  /** Compile while typing and show the errors. */
+  live: boolean
+  /** Package frames. Without a choice they show when there is more than one package. */
+  frames: boolean | null
+  minimap: boolean
+  /** Show how to draw a line, until it has been done or dismissed. */
+  hint: boolean
+  image: ImageOptions
 }
+
+export interface ImageOptions {
+  format: 'png' | 'svg'
+  background: ImageBackground
+  scale: number
+}
+
+/** A window over the app that is not a question. */
+export type Panel =
+  | { kind: 'find' }
+  /** Pick the other end of a new line. */
+  | { kind: 'connect'; from: string }
+  | { kind: 'keys' }
+  | { kind: 'image' }
 
 /** A Java file as the tree shows it. */
 export interface TreeFile {
@@ -107,8 +139,13 @@ interface State {
   selected: string[]
   editing: Editing | null
   dialog: Dialog | null
+  panel: Panel | null
+  /** Slow work that is going on, in words. */
+  busy: string | null
   toasts: Toast[]
   saved: 'saved' | 'saving' | 'failed'
+  /** A newer version of the app is ready. */
+  update: boolean
 }
 
 const HISTORY_LIMIT = 300
@@ -120,7 +157,10 @@ const TYPING_PAUSE = 1000
 const OPEN_KEY = 'uml-creator.open'
 const SETTINGS_KEY = 'uml-creator.settings'
 
-const DEFAULT_SETTINGS: Settings = { theme: 'light', view: 'split', split: 0.42, snap: true, drawOnly: false, output: 240, files: true, closed: [] }
+const DEFAULT_SETTINGS: Settings = {
+  theme: 'light', view: 'split', split: 0.42, snap: true, drawOnly: false, output: 240, files: true, closed: [],
+  treeWidth: 0, fields: true, methods: true, spotlight: false, live: true, frames: null, minimap: true, hint: true, image: { format: 'png', background: 'theme', scale: 2 },
+}
 
 export const useStore = create<State>()(() => ({
   ready: false,
@@ -142,8 +182,10 @@ export const useStore = create<State>()(() => ({
   selected: [],
   editing: null,
   dialog: null,
+  panel: null,
+  busy: null,
   toasts: [],
-  saved: 'saved',
+  saved: 'saved', update: false,
 }))
 
 const get = useStore.getState
@@ -337,7 +379,7 @@ export async function layoutAll(undoable = true) {
   flushTyping()
   const { project, relations, projectId } = get()
   if (!project.classes.length) return
-  const layout = await autoLayout(project.classes, relations)
+  const layout = await during('Arranging the blocks…', autoLayout(project.classes, relations, showsFrames(get().settings.frames, project.classes)))
   // The user may have kept working while the worker was busy, or opened another project.
   if (get().projectId !== projectId) return
   const now = get().project
@@ -550,6 +592,15 @@ export function generateJava() {
 const refreshProjects = () => set({ projects: listProjects(localStorage) })
 export const projectName = (s: Pick<State, 'projects' | 'projectId'>) => s.projects.find((p) => p.id === s.projectId)?.name ?? 'Untitled'
 
+/** Store something the app can do without, such as when the storage is full. */
+function keep(storage: Storage, key: string, value: string) {
+  try {
+    storage.setItem(key, value)
+  } catch {
+    // Next time starts with the last value that did fit.
+  }
+}
+
 /** Show a project that is saved already. Nothing of the one before it stays, least of all its history. */
 async function enter(id: string, project: Project) {
   clearTimeout(parseTimer)
@@ -561,14 +612,10 @@ async function enter(id: string, project: Project) {
   const next = placeNewBlocks(settleNames(syncFromCode(project)))
   show(next, 'load', {
     projectId: id, projects: listProjects(localStorage), past: [], future: [], activeFileId: next.files.find((f) => f.attached)?.id ?? null,
-    folder: null, selected: [], editing: null, dialog: null, cursorClassId: null, reveal: null, jump: null, saved: 'saved',
+    folder: null, selected: [], editing: null, dialog: null, panel: null, cursorClassId: null, reveal: null, jump: null, saved: 'saved',
   })
-  sessionStorage.setItem(OPEN_KEY, id)
-  try {
-    localStorage.setItem(OPEN_KEY, id)
-  } catch {
-    // The storage is full. This tab still knows which project it had.
-  }
+  keep(sessionStorage, OPEN_KEY, id)
+  keep(localStorage, OPEN_KEY, id)
   if (!hadLayout) await layoutAll(false)
   else set({ fitSeq: get().fitSeq + 1 })
 }
@@ -696,7 +743,7 @@ const some = (names: string[], limit = 4) => names.slice(0, limit).join(', ') + 
 export async function openFolderFiles(files: FolderFile[]) {
   if (!files.length) return
   try {
-    const found = await importFolder(files)
+    const found = await during('Reading the folder…', importFolder(files))
     const others = found.skipped ? ` Skipped ${plural(found.skipped, 'other file')}.` : ''
     if (!found.read) throw new Error(`There are no Java files in ${found.name}.${others}`)
     if (!canLeave() || !(await createProject(found.project, found.name))) return
@@ -713,7 +760,7 @@ export async function exportToFolder(root: FolderHandle) {
   const { project } = get()
   const folder = safeName(projectName(get()))
   const finish = async (plan: FolderPlan) => {
-    const { written, failed } = await writeFiles(root, folder, [...plan.fresh, ...plan.changed])
+    const { written, failed } = await during('Writing the files…', writeFiles(root, folder, [...plan.fresh, ...plan.changed]))
     const missing = [...plan.failed, ...failed]
     const same = plan.same.length ? ` ${plural(plan.same.length, 'file')} already had the same text.` : ''
     const extra = plan.extra.length ? ` Files that are not in the project stay there: ${some(plan.extra)}.` : ''
@@ -723,7 +770,7 @@ export async function exportToFolder(root: FolderHandle) {
     } else toast(`Wrote ${plural(written.length, 'Java file')} to ${root.name}/${folder}.${same}${extra} The diagram is only in the JSON export.`)
   }
   try {
-    const plan = await planExport(root, folder, exportFiles(project))
+    const plan = await during('Comparing with the folder…', planExport(root, folder, exportFiles(project)))
     if (!plan.changed.length) return await finish(plan)
     set({
       dialog: {
@@ -743,12 +790,33 @@ let toastId = 0
 export function toast(text: string, tone: Toast['tone'] = 'info') {
   const id = ++toastId
   set({ toasts: [...get().toasts.filter((t) => t.text !== text), { id, text, tone }].slice(-4) })
-  setTimeout(() => dismissToast(id), 5000 + text.length * 40)
 }
 export const dismissToast = (id: number) => set({ toasts: get().toasts.filter((t) => t.id !== id) })
 
-export const updateSettings = (change: Partial<Settings>) => set({ settings: { ...get().settings, ...change } })
-export const setEditing = (editing: Editing | null) => set({ editing })
+/** Say what is going on while slow work lasts. */
+export async function during<T>(busy: string, work: Promise<T>): Promise<T> {
+  set({ busy })
+  try {
+    return await work
+  } finally {
+    if (get().busy === busy) set({ busy: null })
+  }
+}
+
+export function updateSettings(change: Partial<Settings>) {
+  const settings = { ...get().settings, ...change }
+  setBlockView(settings)
+  set({ settings })
+}
+export function setEditing(editing: Editing | null) {
+  // What is being edited has to be visible.
+  if (editing && editing.part !== 'name') {
+    const part = editing.part === 'method' ? 'methods' : 'fields'
+    if (!get().settings[part]) updateSettings({ [part]: true })
+  }
+  set({ editing })
+}
+export const openPanel = (panel: Panel | null) => set({ panel })
 
 /** Show a class in the editor. With `focus` the keyboard moves there too. */
 export function revealClass(classId: string, focus: boolean) {
@@ -785,6 +853,8 @@ export function classAt(fileId: string, offset: number): string | null {
 // ---------------------------------------------------------------- saving
 
 /** Returns whether it worked. */
+export const saveNow = () => save(true)
+
 function save(quiet = false): boolean {
   parseTyped()
   const { project, projectId: id } = get()
@@ -809,7 +879,7 @@ export async function start() {
   } catch {
     // Damaged settings are not worth stopping for.
   }
-  set({ settings })
+  updateSettings(settings)
 
   try {
     if (migrate(localStorage) === 'damaged') {
@@ -836,13 +906,17 @@ export async function start() {
 
   let timer: ReturnType<typeof setTimeout> | undefined
   useStore.subscribe((state, before) => {
-    if (state.settings !== before.settings) localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings))
+    if (state.settings !== before.settings) keep(localStorage, SETTINGS_KEY, JSON.stringify(state.settings))
     if (state.project === before.project || state.projectId !== before.projectId) return
     if (state.saved === 'saved') set({ saved: 'saving' })
     clearTimeout(timer)
     timer = setTimeout(save, 500)
   })
   window.addEventListener('pagehide', () => save())
+  // Everything is saved as you go, so there is only a reason to ask when that failed.
+  window.addEventListener('beforeunload', (e) => {
+    if (get().saved === 'failed' && !save(true)) e.preventDefault()
+  })
   // Another tab added, renamed or deleted a project.
   window.addEventListener('storage', refreshProjects)
 }

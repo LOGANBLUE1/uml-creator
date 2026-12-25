@@ -186,10 +186,26 @@ test('exports and imports', async ({ page }) => {
   }
   const zip = await JSZip.loadAsync((await get('Export Java (ZIP)')).data)
   expect(Object.keys(zip.files).filter((n) => n.endsWith('.java')).sort()).toEqual(['Engine.java', 'a/b/Car.java'])
-  const svg = (await get('Export diagram (SVG)')).data.toString()
+  const image = async (format: string, background: string, scale?: string) => {
+    await page.getByRole('button', { name: 'File', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Export diagram image' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Export diagram image' })
+    await dialog.getByLabel('Format').selectOption(format)
+    await dialog.getByLabel('Background').selectOption(background)
+    if (scale) await dialog.getByLabel('Size').selectOption(scale)
+    const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Export' }).click()])
+    return { name: download.suggestedFilename(), data: await readFile(await download.path()) }
+  }
+  const { name, data } = await image('svg', 'white')
+  const svg = data.toString()
+  expect(name).toBe('My project.svg')
+  expect(svg).toMatch(/<rect [^>]*fill="#ffffff"\/>/)
+  expect((await image('svg', 'none')).data.toString().match(/<rect /g)).toHaveLength(2)
   expect(svg).toContain('Car&#60;T&#62;')
   expect(svg).not.toContain('foreignObject')
-  const png = await get('Export diagram (PNG)')
+  const png = await image('png', 'theme', '1')
+  const big = await image('png', 'theme', '3')
+  expect(big.data.readUInt32BE(16)).toBe(png.data.readUInt32BE(16) * 3)
   expect(png.data.subarray(1, 4).toString()).toBe('PNG')
   const json = await get('Export project (JSON)')
 

@@ -18,9 +18,9 @@ export function download(content: Blob | string, name: string, type = 'applicati
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
-/** Draw an SVG at double size, or as large as the browser's canvas limit allows. */
-export async function svgToPng({ svg, width, height }: { svg: string; width: number; height: number }): Promise<Blob> {
-  const scale = Math.min(2, 16000 / width, 16000 / height, Math.sqrt(200_000_000 / (width * height)))
+/** Draw an SVG at a multiple of its size, or as large as the browser's canvas limit allows. */
+export async function svgToPng({ svg, width, height }: { svg: string; width: number; height: number }, wanted = 2): Promise<Blob> {
+  const scale = Math.min(wanted, 16000 / width, 16000 / height, Math.sqrt(200_000_000 / (width * height)))
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
   try {
     const image = new Image()

@@ -22,7 +22,7 @@ function TypeIcon({ type }: { type: RelationType }) {
 }
 
 /** A small panel next to the pointer that stays inside the canvas. */
-function Popover({ x, y, label, onClose, children }: { x: number; y: number; label: string; onClose: () => void; children: ReactNode }) {
+function Popover({ x, y, label, focus, onClose, children }: { x: number; y: number; label: string; focus?: boolean; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState({ left: x + 12, top: y + 12 })
   useLayoutEffect(() => {
@@ -33,6 +33,15 @@ function Popover({ x, y, label, onClose, children }: { x: number; y: number; lab
       top: Math.max(8, Math.min(y + 12, area.clientHeight - panel.offsetHeight - 8)),
     })
   }, [x, y])
+  useLayoutEffect(() => {
+    const panel = ref.current!
+    const from = document.activeElement as HTMLElement | null
+    if (focus) (panel.querySelector<HTMLElement>('select') ?? panel.querySelector<HTMLElement>('button:not([aria-disabled="true"])'))?.focus()
+    return () => {
+      const inside = panel.contains(document.activeElement) || document.activeElement === document.body
+      if (inside && from?.isConnected) from.focus({ preventScroll: true })
+    }
+  }, [focus])
   return (
     <div
       ref={ref} className="popover" role="dialog" aria-label={label} style={place} tabIndex={-1}
@@ -75,13 +84,13 @@ export function ConnectMenu({ pending, onClose }: { pending: Pending; onClose: (
     edit((ws) => addLink(ws, from, to, type, { targetMultiplicity: isStructural(type) ? multiplicity : '', targetRole: isStructural(type) ? role : '' }), { done: onClose })
   }
   return (
-    <Popover x={pending.x} y={pending.y} label="Choose a relationship" onClose={onClose}>
+    <Popover x={pending.x} y={pending.y} label="Choose a relationship" focus onClose={onClose}>
       <Heading from={from} to={to} onFlip={() => setFlipped(!flipped)} />
       <div className="type-list">
-        {TYPES.map((type, i) => {
+        {TYPES.map((type) => {
           const problem = why(type)
           return (
-            <button key={type} aria-disabled={problem !== null} title={problem ?? undefined} autoFocus={i === 0} onClick={() => pick(type)}>
+            <button key={type} aria-disabled={problem !== null} title={problem ?? undefined} onClick={() => pick(type)}>
               <TypeIcon type={type} />
               {RELATION_LABEL[type]}
             </button>
@@ -119,7 +128,7 @@ function MultiplicitySelect({ value, onChange, blank }: { value: string; onChang
 }
 
 /** Shown after clicking a line. */
-export function RelationMenu({ relation, x, y, onClose }: { relation: Relation; x: number; y: number; onClose: () => void }) {
+export function RelationMenu({ relation, x, y, focus, onClose }: { relation: Relation; x: number; y: number; focus?: boolean; onClose: () => void }) {
   const classes = useStore((s) => s.project.classes)
   const from = classes.find((c) => c.id === relation.from)
   const to = classes.find((c) => c.id === relation.to)
@@ -128,7 +137,7 @@ export function RelationMenu({ relation, x, y, onClose }: { relation: Relation; 
   const setEnd = (key: keyof LinkOptions, value: string) => edit((ws) => setLinkEnd(ws, relation, key, value))
   const roleFixed = relation.origin === 'code' && !relation.field
   return (
-    <Popover x={x} y={y} label="Edit relationship" onClose={onClose}>
+    <Popover x={x} y={y} label="Edit relationship" focus={focus} onClose={onClose}>
       <Heading from={from} to={to} onFlip={() => edit((ws) => flipLink(ws, relation), { done: onClose })} />
       <label className="type-select">
         Type

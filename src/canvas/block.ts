@@ -33,14 +33,29 @@ export interface Block {
   stereotype: string | null
   title: string
   italicTitle: boolean
+  /** Which compartments are drawn. */
+  shows: BlockView
   fields: Row[]
   methods: Row[]
 }
 
+export interface BlockView {
+  fields: boolean
+  methods: boolean
+}
+
+let view: BlockView = { fields: true, methods: true }
+let cache = new WeakMap<UmlClass, Block>()
+
+/** Choose which compartments blocks have. It is one choice for all, so sizes always agree. */
+export function setBlockView({ fields, methods }: BlockView) {
+  if (fields === view.fields && methods === view.methods) return
+  view = { fields, methods }
+  cache = new WeakMap()
+}
+
 const shorten = (text: string) => (text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS - 1)}…` : text)
 const compartment = (rows: number) => (rows ? rows * ROW + PAD_Y * 2 : EMPTY)
-
-const cache = new WeakMap<UmlClass, Block>()
 
 export function blockOf(c: UmlClass): Block {
   const hit = cache.get(c)
@@ -48,11 +63,11 @@ export function blockOf(c: UmlClass): Block {
   const row = (kind: Row['kind'], index: number, full: string, isStatic = false, isAbstract = false): Row => ({
     kind, index, full, text: shorten(full), isStatic, isAbstract,
   })
-  const fields = [
+  const fields = !view.fields ? [] : [
     ...c.constants.map((name, i) => row('constant', i, name)),
     ...c.fields.map((f, i) => row('field', i, formatField(f), f.isStatic)),
   ]
-  const methods = c.methods.map((m, i) => row('method', i, formatMethod(m), m.isStatic, m.isAbstract))
+  const methods = !view.methods ? [] : c.methods.map((m, i) => row('method', i, formatMethod(m), m.isStatic, m.isAbstract))
   const own = c.typeParams.length && !c.parentId ? `<${c.typeParams.join(', ')}>` : ''
   const title = shorten(c.path + own)
   const stereotype = STEREOTYPE[c.kind]
@@ -62,13 +77,13 @@ export function blockOf(c: UmlClass): Block {
     ...[...fields, ...methods].map((r) => r.text.length * TEXT_SIZE * CHAR),
   )
   const headerHeight = PAD_Y * 2 + ROW + (stereotype ? 16 : 0)
-  const fieldsHeight = compartment(fields.length)
-  const methodsHeight = compartment(methods.length)
+  const fieldsHeight = view.fields ? compartment(fields.length) : 0
+  const methodsHeight = view.methods ? compartment(methods.length) : 0
   const block: Block = {
     width: Math.max(MIN_WIDTH, Math.ceil((textWidth + PAD_X * 2 + 4) / 20) * 20),
     height: headerHeight + fieldsHeight + methodsHeight,
     headerHeight, fieldsHeight, methodsHeight, stereotype, title,
-    italicTitle: c.kind === 'abstract', fields, methods,
+    italicTitle: c.kind === 'abstract', shows: view, fields, methods,
   }
   cache.set(c, block)
   return block

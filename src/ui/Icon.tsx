@@ -20,6 +20,16 @@ const PATHS = {
   file: 'M4 2.5h5l3 3v8H4zM9 2.5v3h3',
   filePlus: 'M4 2.5h5l3 3v8H4zM8 6.8v4M6 8.8h4',
   more: 'M3.5 8h.01M8 8h.01M12.5 8h.01',
+  up: 'M4.5 9.5L8 6l3.5 3.5',
+  check: 'M3.5 8.5l3 3 6-7',
+  search: 'M7 2.8a4.2 4.2 0 100 8.4 4.2 4.2 0 000-8.4M10.2 10.2l3.3 3.3',
+  help: 'M6 6.2a2 2 0 113 1.7c-.7.4-1 .8-1 1.6M8 12.2v.1',
+  minus: 'M3 8h10',
+  copy: 'M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3',
+  alignLeft: 'M2.5 2v12M5 4.5h8M5 9.5h5v2H5z',
+  alignTop: 'M2 2.5h12M4.5 5v8M9.5 5v5h2V5z',
+  spreadX: 'M2.5 2v12M13.5 2v12M6.5 5h3v6h-3z',
+  spreadY: 'M2 2.5h12M2 13.5h12M5 6.5h6v3H5z',
   warning: 'M8 2.5l6 11H2zM8 6.5v3.2M8 11.6v.2',
 } as const
 

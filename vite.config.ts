@@ -1,9 +1,10 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
+import { licences, offline } from './build/plugins'
 
 export default defineConfig({
   base: './',
-  plugins: [react()],
+  plugins: [react(), licences(), offline()],
   // The compiler's loader uses dynamic import, which only module workers have.
   worker: { format: 'es' },
   build: { chunkSizeWarningLimit: 4000 },

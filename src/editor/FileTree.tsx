@@ -61,6 +61,8 @@ export function FileTree() {
   const [drop, setDrop] = useState<string | null>(null)
   const dragged = useRef<Row | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  const pane = useRef<HTMLDivElement>(null)
+  const width = useStore((s) => s.settings.treeWidth)
   /** The row that gets the focus with the next drawing. */
   const goal = useRef<string | null>(null)
   const [, redraw] = useState({})
@@ -218,11 +220,12 @@ export function FileTree() {
     />
   )
   const inputBelow = (row: Row) => naming?.key === null && row.kind === 'folder' && row.folder === naming.parent
+  const resize = (to: number) => updateSettings({ treeWidth: Math.round(Math.max(120, Math.min(600, to))) })
   const target = newItemFolder()
   const place = (folder: string) => (folder ? `in ${folder}` : 'at the top')
 
   return (
-    <div className="files">
+    <div className="files" ref={pane} style={width ? { width: `min(${width}px, 60%)` } : undefined}>
       <div className="files-head">
         <span>Files</span>
         <button className="icon-button" aria-label="New file" title={`New file ${place(target)}`} onClick={() => create('file', target)}><Icon name="filePlus" /></button>
@@ -282,6 +285,24 @@ export function FileTree() {
         ))}
         {!rows.length && !naming && <p className="hint">Folders are Java packages. Add one with the button above.</p>}
       </div>
+      <div
+        className="files-divider" role="separator" aria-orientation="vertical" aria-label="Resize the file tree" tabIndex={0}
+        aria-valuenow={width || 200} aria-valuemin={120} aria-valuemax={600} title="Drag to resize. Double-click to reset."
+        onPointerDown={(e) => {
+          e.preventDefault()
+          e.currentTarget.setPointerCapture(e.pointerId)
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX - pane.current!.getBoundingClientRect().left)
+        }}
+        onDoubleClick={() => updateSettings({ treeWidth: 0 })}
+        onKeyDown={(e) => {
+          const step = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0
+          if (!step) return
+          e.stopPropagation()
+          resize(pane.current!.offsetWidth + step)
+        }}
+      />
       {menu && (
         <RowMenu
           {...menu} count={filesFor(menu.row).length} folders={folders} onClose={() => setMenu(null)}

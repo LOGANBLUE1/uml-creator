@@ -14,12 +14,45 @@ npm run dev        # http://localhost:5173
 ```
 npm run build      # type check and production build in dist/
 npm run preview    # serve that build
+node build/serve.ts  # the same, with the headers that Vercel will send
 npm test           # unit tests
 npx playwright install chromium
 npm run test:ui    # browser tests (set CHROME_PATH to use your own Chrome)
 ```
 
 `dist/` is static and can go on any web server. Opening `index.html` from disk does not work, because browsers block workers and WASM there.
+
+## Find your way
+
+- **Search** (⌘K or Ctrl+K) finds classes, members, files, lines, projects and commands. It also works while you type code.
+- **Right-click** a block, a line or the empty diagram for its actions. Shift+F10 does the same with the keyboard. The block menu has *Duplicate* (⌘D or Ctrl+D) and *Connect to…*, which draws a line without the mouse.
+- **Several blocks**: Shift-drag a box around them, or Shift-click. The bar above them aligns, spaces, duplicates and deletes them.
+- **View menu**: hide fields or methods, highlight the blocks related to the selected one (H), package frames (P), snap to grid, minimap, file tree, and checking while you type. None of these change the code.
+- **Export diagram image…** in the File menu gives PNG or SVG, with the app's background, white or none, and PNG at 1× to 4×.
+- **?** lists all keyboard shortcuts. F6 moves between the toolbar, the code and the diagram.
+
+**Problems.** Shortly after you stop typing, the app compiles the code, underlines the errors and counts them under the editor. Click the count for the list, and an error to go there. Warnings are about parts of Java that the browser's library doesn't have.
+
+**Package frames.** With more than one package, each gets a frame around its classes. Drag its name to move all of them, or click it to select them. A block that you drag into another frame keeps its package, because only the file tree and the code change packages. *Auto-layout* pulls overlapping frames apart.
+
+**Offline.** After the first visit the built app is stored in the browser (about 16 MB), and works without a connection, including Run. When there is a new version, it asks before it reloads. The dev server doesn't do this.
+
+## Put it on Vercel
+
+The app is a static site, so the free plan is enough for personal use.
+
+1. In Vercel, choose *Add New… → Project* and import the GitHub repository.
+2. Keep the preset **Vite**, the build command `npm run build` and the output folder `dist`.
+3. Under *Settings → Build and Deployment*, use Node.js **24.x** (22.18 or newer works).
+4. Deploy. There are no environment variables.
+
+After that, every push to the main branch deploys by itself. `vercel.json` sets long caching for the hashed files in `assets/`, none for the rest, and a content security policy. The policy allows `unsafe-eval`, because the Java compiler needs it.
+
+A first visit downloads roughly 7 MB. The free plan has 100 GB of traffic a month, which is about 14,000 first visits. Later visits load almost nothing.
+
+Projects are stored per address. To take one from `localhost` to the Vercel address, export it as JSON and import it there.
+
+**Licences.** The build contains `licenses.txt` with all licence texts, linked in the shortcuts window. The Java compiler is under GPLv2 with the Classpath Exception, and the file says where its source is.
 
 ## Files, projects and folders
 
@@ -42,6 +75,7 @@ npm run test:ui    # browser tests (set CHROME_PATH to use your own Chrome)
 | `src/editor` | Monaco, the file tabs and the file tree |
 | `src/run` | The Java compiler, running programs, and errors after an edit |
 | `src/export` | JSON, folders, ZIP, SVG and PNG |
+| `src/offline.ts`, `build/` | The service worker, licence list and test server |
 | `src/projects.ts` | The saved projects in local storage |
 | `src/store.ts` | State, history, change origin, autosave |
 
@@ -51,14 +85,18 @@ A block drawn without code is a hidden Java file, so both modes use the same cod
 
 **Run** (Ctrl+Enter, or ⌘Enter on a Mac) sends the Java files to a real `javac` that has been compiled to WebAssembly, and starts the result in a worker of its own. Stop ends that worker, so an endless loop never blocks the page. After every diagram edit the same compiler checks the code before and after. If the edit brings new errors, you see them and can undo it.
 
-The compiler is [`@live-codes/java-wasm`](https://www.npmjs.com/package/@live-codes/java-wasm): OpenJDK's `javac` and TeaVM. It is about 8 MB, is served with the app, and loads one second after the page. The package is Apache-2.0. `javac` and the class library are GPLv2 with the Classpath Exception, so read `THIRD-PARTY-NOTICES.md` in the package before you ship the app to others.
+The compiler is [`@live-codes/java-wasm`](https://www.npmjs.com/package/@live-codes/java-wasm): OpenJDK's `javac` and TeaVM. It is about 8 MB, is served with the app, and loads one second after the page. The package is Apache-2.0. `javac` and the class library are GPLv2 with the Classpath Exception.
 
 ## Defaults
 
 - Run starts the first class with a `main` method. With several, a list lets you choose. With none, the app offers to add one.
 - Input for `System.in` is typed before the run.
 - A program is stopped after 500,000 characters of output.
-- Only errors that an edit adds are shown. Errors that were already there are left alone.
+- Checking while you type is on. It waits 0.6 seconds after the last key, and only the newest code is checked.
+- Package frames show by themselves with two or more packages. Once you switch them on or off, that holds for all projects.
+- An image export starts as PNG at 2× with the app's background, and remembers your last choice.
+- The tip about drawing lines goes away after the first line.
+- The question after an edit shows only errors that the edit adds. Errors that were already there are left alone.
 - Enum constants, record components and constructors are shown as members. Record components count as aggregation.
 - A field whose collection is created with `new` counts as composition, even if its items come from outside.
 - `Optional<X>` gives 0..1. A map key and `new X()` inside a method give a dependency.
@@ -79,6 +117,9 @@ The compiler is [`@live-codes/java-wasm`](https://www.npmjs.com/package/@live-co
 - Renaming a block also renames its file when the names matched. Renaming a tab changes only the file name.
 
 ## Known limitations
+
+- A package frame is drawn around its blocks wherever they are, so frames can overlap after you move blocks. A package that only contains other packages gets no frame of its own.
+- Two versions of the app are kept while an old tab is still open. A browser that is short of space may delete the offline copy, and private windows may not allow one.
 
 - Programs can use only part of the JDK, because the browser has its own smaller class library. Missing are, for example, `System.exit`, `Executors`, `CompletableFuture`, Swing and sockets. Code that uses them does not compile here, even if it does with a real JDK. Edit warnings ignore such errors. Reading or writing files compiles but fails when the program runs.
 - In a running program, a null pointer, a bad array index or a stack overflow ends the program, even inside `try`/`catch`. A wrong cast gives `null` instead of a `ClassCastException`. Exceptions that Java code throws work normally.

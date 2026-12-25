@@ -62,6 +62,20 @@ test('50 classes stay smooth while dragging a block', async ({ page }) => {
   expect(p95).toBeLessThan(34)
 })
 
+test('50 classes in five packages stay smooth while dragging a frame', async ({ page }) => {
+  await open(page, Object.fromEntries(Object.entries(fiftyClasses()).map(([name, text], i) => [name, `package p${i % 5};\n\n${text}`])))
+  await expect(page.locator('.frame')).toHaveCount(5)
+  const box = (await page.locator('.frame-tab').first().boundingBox())!
+  await watchFrames(page)
+  await page.mouse.move(box.x + 4, box.y + 3)
+  await page.mouse.down()
+  for (let i = 0; i < 90; i++) await page.mouse.move(box.x + 4 + Math.sin(i / 8) * 120, box.y + 3 + i)
+  await page.mouse.up()
+  const { p95, worst } = await frameTimes(page)
+  console.log(`dragging a frame: 95% of frames under ${p95.toFixed(1)} ms, worst ${worst.toFixed(1)} ms`)
+  expect(p95).toBeLessThan(34)
+})
+
 test('the diagram follows within 300 ms of the last key', async ({ page }) => {
   await open(page, { 'A.java': 'class A { }' })
   await openTab(page, 'A.java')

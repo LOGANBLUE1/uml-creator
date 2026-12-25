@@ -12,7 +12,7 @@ import {
 } from './extract'
 import { packageOf, pathOf } from './folders'
 import { withTree, type ParsedClass } from './parser'
-import { ConfirmNeeded, plural, type Workspace } from './workspace'
+import { applyEdits, ConfirmNeeded, plural, type TextEdit, type Workspace } from './workspace'
 
 export interface MemberFlags {
   isStatic: boolean
@@ -190,6 +190,48 @@ export function renameBlock(ws: Workspace, c: UmlClass, wanted: string) {
   if (!c.parentId && isNamedAfter(file, c)) {
     ws.project = { ...ws.project, files: ws.project.files.map((f) => (f.id === file.id ? { ...f, follows: c.id } : f)) }
   }
+}
+
+/** Copy a top-level class into a file of its own. References to itself inside the copy mean the copy. */
+export function duplicateBlock(ws: Workspace, c: UmlClass, wanted: string): SourceFile {
+  if (c.parentId) throw new EditError(`${c.path} is inside another class, so it can't be copied on its own.`)
+  const { node } = ws.node(c)
+  const { text, root } = ws.parsed(c.fileId)
+  const name = checkClassName(ws.project, wanted, c.packageName, null)
+  let first = node
+  while (first.previousNamedSibling && isComment(first.previousNamedSibling)) {
+    const before = first.previousNamedSibling.previousNamedSibling
+    // A comment behind other code belongs to that code.
+    if (before && before.endPosition.row === first.previousNamedSibling.startPosition.row) break
+    first = first.previousNamedSibling
+  }
+  const edits: TextEdit[] = []
+  const rename = (n: Node) => {
+    if (n.startIndex < node.startIndex || n.endIndex > node.endIndex) return
+    edits.push({ start: n.startIndex - first.startIndex, end: n.endIndex - first.startIndex, text: name })
+  }
+  rename(node.childForFieldName('name')!)
+  for (const m of bodyMembers(node)) {
+    if (m.type === 'constructor_declaration' || m.type === 'compact_constructor_declaration') rename(m.childForFieldName('name')!)
+  }
+  ws.references(() => ({ type: (n, target) => { if (target.id === c.id) rename(n) } }), c.fileId)
+  const header = root.namedChildren.filter((n) => n?.type === 'package_declaration' || n?.type === 'import_declaration')
+  const eol = ws.eol(c.fileId)
+  const top = header.length ? text.slice(header[0]!.startIndex, header.at(-1)!.endIndex) + eol + eol : ''
+  const file = {
+    id: newId('f'), name: freeFileName(ws.project.files, name, c.packageName), attached: ws.file(c.fileId).attached,
+    text: top + applyEdits(text.slice(first.startIndex, node.endIndex), edits) + eol,
+  }
+  ws.project = { ...ws.project, files: [...ws.project.files, file] }
+  ws.edit(file.id, 0, 0, '')
+  return file
+}
+
+/** Where a member is written, counted from the start of its file. */
+export function memberStart(parsed: ParsedClass, part: 'field' | 'method' | 'constant', index: number): number {
+  const field = part === 'field' ? fieldHandles(parsed)[index] : undefined
+  const node = field ? nameOf(field) : part === 'method' ? methodNodes(parsed)[index]?.childForFieldName('name') : enumConstants(parsed.node)[index]
+  return (node ?? parsed.node).startIndex
 }
 
 export function deleteBlocks(ws: Workspace, blocks: UmlClass[]) {

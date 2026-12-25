@@ -10,9 +10,11 @@ export default defineConfig({
   ],
   use: {
     baseURL: 'http://localhost:4173',
+    // Only the offline tests want the 16 MB copy that it makes.
+    serviceWorkers: 'block',
     viewport: { width: 1440, height: 900 },
     // Set CHROME_PATH to use a browser you already have instead of Playwright's own.
     launchOptions: { executablePath: process.env.CHROME_PATH || undefined },
   },
-  webServer: { command: 'npm run build && npm run preview -- --port 4173 --strictPort', url: 'http://localhost:4173', reuseExistingServer: true, timeout: 120_000 },
+  webServer: { command: 'npm run build && node build/serve.ts dist 4173', url: 'http://localhost:4173', reuseExistingServer: true, timeout: 120_000 },
 })

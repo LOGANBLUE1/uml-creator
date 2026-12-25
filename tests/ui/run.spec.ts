@@ -39,9 +39,9 @@ test('lists compile errors, underlines them and jumps to them', async ({ page })
   await expect(page.getByRole('tab', { name: 'Dog.java' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.locator('.squiggly-error')).toHaveCount(1)
   // The cursor is in front of the wrong word.
-  await page.keyboard.type('"Bark"; // ')
+  await page.keyboard.type('"Bark"); // ')
   await expect(page.locator('.squiggly-error')).toHaveCount(0)
-  expect(await code(page, 'Dog.java')).toContain('println("Bark"; // word);')
+  expect(await code(page, 'Dog.java')).toContain('println("Bark"); // word);')
 })
 
 test('stops an endless loop and runs again', async ({ page }) => {

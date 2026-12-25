@@ -1,8 +1,12 @@
 import type { Position, Relation, UmlClass } from '../model/types'
 import { blockOf, FONT, NAME_SIZE, PAD_X, PAD_Y, ROW, STEREO_SIZE, TEXT_SIZE, type Row } from '../canvas/block'
+import { FRAME_TAB, framesOf } from '../canvas/frames'
 import { draw } from '../canvas/notation'
 import { routeRelations, type Rect } from '../canvas/router'
 import { PALETTE, type ThemeName } from '../ui/palette'
+
+/** `none` is transparent, and `white` is meant for paper and documents. */
+export type ImageBackground = 'theme' | 'white' | 'none'
 
 const escape = (s: string) =>
   s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
@@ -13,8 +17,12 @@ export function diagramSvg(
   relations: readonly Relation[],
   layout: Readonly<Record<string, Position>>,
   theme: ThemeName,
+  background: ImageBackground = 'theme',
+  frames = false,
 ): { svg: string; width: number; height: number } {
-  const colors = PALETTE[theme]
+  // Dark ink on a white page. Hollow symbols are filled, so that lines don't show through them.
+  const colors = background === 'white' ? { ...PALETTE.light, canvas: '#ffffff' } : background === 'none' ? { ...PALETTE[theme], canvas: PALETTE[theme].block } : PALETTE[theme]
+  const halo = background === 'none' ? '' : ` stroke="${colors.canvas}" stroke-width="4" paint-order="stroke"`
   const rects = new Map<string, Rect>()
   for (const c of classes) {
     const { width, height } = blockOf(c)
@@ -35,6 +43,16 @@ export function diagramSvg(
   }
   const out: string[] = []
 
+  for (const { rect: r, label, tab } of frames ? framesOf(classes, rects) : []) {
+    include(r.x, r.y)
+    include(r.x + r.width, r.y + r.height)
+    out.push(
+      `<g fill="${colors.muted}"><path d="M ${r.x} ${r.y + FRAME_TAB} v ${-FRAME_TAB} h ${tab} v ${FRAME_TAB} h ${r.width - tab} v ${r.height - FRAME_TAB} h ${-r.width} Z M ${r.x} ${r.y + FRAME_TAB} h ${tab}"` +
+        ` fill-opacity="0.07" stroke="${colors.muted}" stroke-opacity="0.6"/>` +
+        `<text x="${r.x + 10}" y="${r.y + 16}" font-size="${TEXT_SIZE}" font-weight="600">${escape(label)}</text></g>`,
+    )
+  }
+
   for (const relation of relations) {
     const route = routes.get(relation.id)
     if (!route) continue
@@ -49,8 +67,7 @@ export function diagramSvg(
       const width = l.text.length * 7
       include(l.anchor === 'start' ? l.x + width : l.x - width, l.y)
       out.push(
-        `<text x="${l.x}" y="${l.y}" font-size="11.5" text-anchor="${l.anchor}" fill="${colors.muted}" ` +
-          `stroke="${colors.canvas}" stroke-width="4" paint-order="stroke">${escape(l.text)}</text>`,
+        `<text x="${l.x}" y="${l.y}" font-size="11.5" text-anchor="${l.anchor}" fill="${colors.muted}"${halo}>${escape(l.text)}</text>`,
       )
     }
   }
@@ -80,8 +97,8 @@ export function diagramSvg(
         )
       })
     }
-    rows(b.fields, y + b.headerHeight)
-    rows(b.methods, y + b.headerHeight + b.fieldsHeight)
+    if (b.shows.fields) rows(b.fields, y + b.headerHeight)
+    if (b.shows.methods) rows(b.methods, y + b.headerHeight + b.fieldsHeight)
     out.push(`<g>${parts.join('')}</g>`)
   }
 
@@ -94,6 +111,6 @@ export function diagramSvg(
     height,
     svg:
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${left} ${top} ${width} ${height}" ` +
-      `font-family="${escape(FONT)}"><rect x="${left}" y="${top}" width="${width}" height="${height}" fill="${colors.canvas}"/>${out.join('')}</svg>`,
+      `font-family="${escape(FONT)}">${background === 'none' ? '' : `<rect x="${left}" y="${top}" width="${width}" height="${height}" fill="${colors.canvas}"/>`}${out.join('')}</svg>`,
   }
 }
